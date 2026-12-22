@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>度尺雲端原型</title>
+<style>
+:root{--bg:#f2f4f3;--fg:#1c2321;--card:#fff;--line:#d5dbd8;--acc:#0d6b5e;--bad:#b0352d;--ok:#1f7a3c;--sub:#5d6965}
+@media (prefers-color-scheme:dark){:root{--bg:#14191a;--fg:#e8eeec;--card:#1e2527;--line:#34403e;--acc:#3cb9a5;--bad:#ff8b80;--ok:#6fd08c;--sub:#9aa8a4}}
+*{box-sizing:border-box}body{margin:0;padding:16px;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,"PingFang HK","Noto Sans CJK TC",sans-serif;max-width:640px;margin:auto}
+h1{font-size:20px;margin:4px 0 12px}h2{font-size:16px;margin:0 0 8px}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px}
+input,select,button{font:inherit;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);width:100%;margin:4px 0}
+button{cursor:pointer}button.pri{background:var(--acc);color:#fff;border-color:var(--acc);font-weight:600}
+.row{display:flex;gap:8px}.row>*{flex:1}.sub{color:var(--sub);font-size:13px}
+.pill{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px;border:1px solid var(--line)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.item{display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding:8px 0}
+.item img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:var(--line)}
+pre{white-space:pre-wrap;font-size:12px;background:var(--bg);padding:8px;border-radius:8px;max-height:260px;overflow:auto}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1>度尺雲端原型 <span id="net" class="pill">…</span></h1>
+
+<section id="cfg">
+  <h2>1. 連接雲端</h2>
+  <input id="url" placeholder="Supabase 專案網址 https://xxxx.supabase.co" autocomplete="off">
+  <input id="key" placeholder="anon public key" autocomplete="off">
+  <button id="save" class="pri">儲存設定</button>
+</section>
+
+<section id="auth" hidden>
+  <h2>2. 登入（測試用電郵＋密碼）</h2>
+  <input id="em" type="email" placeholder="電郵" autocomplete="username">
+  <input id="pw" type="password" placeholder="密碼" autocomplete="current-password">
+  <button id="login" class="pri">登入</button>
+  <div id="autherr" class="bad sub"></div>
+</section>
+
+<section id="main" hidden>
+  <h2>3. 拍照上傳</h2>
+  <div id="who" class="sub"></div>
+  <select id="proj" aria-label="地盤"></select>
+  <input id="cam" type="file" accept="image/*" capture="environment" multiple>
+  <div class="sub">相片會先存喺手機。有網絡就即刻上傳，冇網絡會等有網絡再自動補傳，不會重複。</div>
+  <div class="row"><button id="flush">立即上傳</button><button id="logout">登出</button></div>
+  <div id="pending" class="sub"></div>
+</section>
+
+<section id="gal" hidden>
+  <h2>雲端相片（你有權限睇到嘅）</h2>
+  <div id="list"></div>
+  <button id="reload">重新載入</button>
+</section>
+
+<section id="perm" hidden>
+  <h2>權限測試</h2>
+  <div class="sub">用目前登入嘅身份，嘗試讀取不應該睇到嘅資料，睇伺服器係咪拒絕。</div>
+  <button id="ptest">開始測試</button>
+  <pre id="plog"></pre>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $=s=>document.querySelector(s);
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(_){return null}};
+let sb=null,me=null,profile=null,flushing=false;
+
+/* ---------- 離線隊列（IndexedDB）---------- */
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('smcloud',1);r.onupgradeneeded=()=>r.result.createObjectStore('q',{keyPath:'key'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const qx=async(mode,fn)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('q',mode),s=t.objectStore('q'),r=fn(s);t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error)})};
+const qPut=o=>qx('readwrite',s=>s.put(o)),qDel=k=>qx('readwrite',s=>s.delete(k)),qAll=()=>qx('readonly',s=>s.getAll());
+
+const shrink=file=>new Promise((res,rej)=>{const u=URL.createObjectURL(file),i=new Image();i.onload=()=>{const k=Math.min(1,1600/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=Math.round(i.naturalWidth*k);c.height=Math.round(i.naturalHeight*k);c.getContext('2d').drawImage(i,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?res(b):rej(new Error('壓縮失敗')),'image/jpeg',.75)};i.onerror=()=>rej(new Error('讀不到相片'));i.src=u});
+
+async function addPhotos(files){
+  if(!profile)return;
+  for(const f of files){
+    try{const blob=await shrink(f);
+      await qPut({key:crypto.randomUUID(),pid:$('#proj').value,taken:new Date(f.lastModified||Date.now()).toISOString(),blob,tries:0,err:''});
+    }catch(e){alert('有一張相片未能儲存：'+e.message)}
+  }
+  showPending();flush();
+}
+
+async function flush(){
+  if(flushing||!sb||!profile)return;flushing=true;
+  try{
+    for(const it of await qAll()){
+      const path=`${profile.company_id}/${it.pid}/${it.key}.jpg`;
+      try{
+        const up=await sb.storage.from('photos').upload(path,it.blob,{contentType:'image/jpeg',upsert:false});
+        if(up.error&&!/exist|duplicate/i.test(up.error.message||''))throw up.error;
+        const ins=await sb.from('photos').insert({company_id:profile.company_id,project_id:it.pid,uploader:me.id,taken_at:it.taken,storage_path:path,device:navigator.userAgent.slice(0,60),client_key:it.key});
+        if(ins.error&&ins.error.code!=='23505')throw ins.error;
+        await qDel(it.key);
+      }catch(e){
+        const net=/fetch|network|load failed|offline/i.test(String(e&&e.message));
+        await qPut({...it,tries:it.tries+1,err:net?'':String(e&&e.message||e)});
+        if(net)break;          // 冇網絡：停低，等有網絡再試
+      }
+    }
+  }finally{flushing=false;showPending();loadGallery()}
+}
+
+async function showPending(){
+  const a=await qAll();
+  $('#pending').innerHTML=a.length?`未上傳：${a.length} 張`+a.filter(x=>x.err).map(x=>`<div class="bad">被拒絕：${x.err}</div>`).join(''):'<span class="ok">全部已上傳 ✓</span>';
+}
+
+/* ---------- 登入與資料 ---------- */
+async function start(){
+  const url=LS('sm_url'),key=LS('sm_key');
+  if(!url||!key){$('#cfg').hidden=false;$('#auth').hidden=true;return}
+  $('#url').value=url;$('#key').value=key;
+  if(!window.supabase){$('#autherr').textContent='未能載入 Supabase 程式庫（需要網絡）';$('#auth').hidden=false;return}
+  sb=window.supabase.createClient(url,key);
+  const {data}=await sb.auth.getSession();
+  if(data&&data.session){me=data.session.user;await enter()}else{$('#auth').hidden=false}
+}
+async function enter(){
+  const r=await sb.from('members').select('company_id,name,role,active').eq('user_id',me.id).single();
+  if(r.error||!r.data){$('#autherr').textContent='這個帳戶未加入任何公司，請聯絡管理員。';$('#auth').hidden=false;return}
+  profile=r.data;$('#auth').hidden=true;
+  for(const id of ['main','gal','perm'])$(`#${id}`).hidden=false;
+  $('#who').textContent=`${profile.name}　職級：${profile.role}`;
+  const p=await sb.from('projects').select('id,name,address').order('name');
+  $('#proj').replaceChildren(...(p.data||[]).map(x=>Object.assign(document.createElement('option'),{value:x.id,textContent:x.name+(x.address?' · '+x.address:'')})));
+  if(!(p.data||[]).length)$('#proj').append(Object.assign(document.createElement('option'),{textContent:'（未有被指派的地盤）'}));
+  showPending();loadGallery();flush();
+}
+async function loadGallery(){try{await loadGallery2()}catch(e){$('#list').textContent='暫時未能連線，稍後再試'}}
+async function loadGallery2(){
+  if(!profile||!$('#proj').value)return;
+  const r=await sb.from('photos').select('id,storage_path,taken_at,status,uploader').eq('project_id',$('#proj').value).order('taken_at',{ascending:false}).limit(30);
+  const rows=r.data||[];const box=$('#list');box.replaceChildren();
+  if(r.error){box.textContent='讀取失敗：'+r.error.message;return}
+  if(!rows.length){box.innerHTML='<div class="sub">暫時沒有你可以睇到嘅相片</div>';return}
+  const urls=await sb.storage.from('photos').createSignedUrls(rows.map(x=>x.storage_path),300);
+  const map={};(urls.data||[]).forEach(u=>map[u.path]=u.signedUrl);
+  for(const x of rows){
+    const d=document.createElement('div');d.className='item';
+    const im=document.createElement('img');if(map[x.storage_path])im.src=map[x.storage_path];
+    const t=document.createElement('div');t.style.flex='1';t.innerHTML=`<div>${new Date(x.taken_at).toLocaleString('zh-HK')}</div><div class="sub">狀態：${{draft:'草稿',reviewed:'已審核',released:'已發放'}[x.status]}${x.uploader===me.id?'　（你上載）':''}</div>`;
+    d.append(im,t);
+    const next=profile.role==='foreman'&&x.status==='draft'?['reviewed','審核']:(['manager','owner'].includes(profile.role)&&x.status!=='released'?[x.status==='draft'?'reviewed':'released',x.status==='draft'?'審核':'發放']:null);
+    if(next){const b=document.createElement('button');b.textContent=next[1];b.style.width='auto';b.onclick=async()=>{const u=await sb.from('photos').update({status:next[0]}).eq('id',x.id);if(u.error)alert('被拒絕：'+u.error.message);loadGallery()};d.append(b)}
+    box.append(d);
+  }
+}
+
+/* ---------- 權限測試 ---------- */
+async function permTest(){
+  const out=[];const log=s=>{out.push(s);$('#plog').textContent=out.join('\n')};
+  const tryRead=async(tb,label)=>{const r=await sb.from(tb).select('*');log(r.error?`${label}：被拒絕（${r.error.message}）`:`${label}：讀到 ${r.data.length} 行`)};
+  log(`身份：${profile.role}`);
+  await tryRead('projects','地盤');await tryRead('project_private','客戶電話及合約金額');await tryRead('quotes','報價及成本');await tryRead('members','員工名單');await tryRead('audit_log','審計記錄');
+  const pid=$('#proj').value;
+  let r=await sb.from('photos').insert({company_id:profile.company_id,project_id:pid,uploader:'00000000-0000-0000-0000-00000000dead',taken_at:new Date().toISOString(),storage_path:'x/x.jpg',client_key:crypto.randomUUID()});
+  log(r.error?'冒認他人上載：被拒絕 ✓':'冒認他人上載：成功 ✗（有問題！）');
+  r=await sb.from('photos').insert({company_id:profile.company_id,project_id:pid,uploader:me.id,taken_at:new Date().toISOString(),storage_path:'x/y.jpg',client_key:crypto.randomUUID(),status:'released'});
+  log(r.error?'直接上載為已發放：被拒絕 ✓':'直接上載為已發放：成功 ✗（有問題！）');
+  r=await sb.from('audit_log').delete().neq('id',0);log(r.error||(r.data&&!r.data.length)?'刪除審計記錄：無效 ✓':'刪除審計記錄：有行受影響 ✗');
+}
+
+/* ---------- 介面 ---------- */
+const net=()=>{const o=navigator.onLine;$('#net').textContent=o?'在線':'離線';$('#net').className='pill '+(o?'ok':'bad')};
+addEventListener('online',()=>{net();flush()});addEventListener('offline',net);net();
+setInterval(()=>{if(navigator.onLine)flush()},20000);
+$('#save').onclick=()=>{LS('sm_url',$('#url').value.trim());LS('sm_key',$('#key').value.trim());start()};
+$('#login').onclick=async()=>{$('#autherr').textContent='';const r=await sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value});if(r.error){$('#autherr').textContent='登入失敗：'+r.error.message;return}me=r.data.user;enter()};
+$('#logout').onclick=async()=>{await sb.auth.signOut();location.reload()};
+$('#cam').onchange=e=>{addPhotos([...e.target.files]);e.target.value=''};
+$('#flush').onclick=flush;$('#reload').onclick=loadGallery;$('#proj').onchange=loadGallery;$('#ptest').onclick=permTest;
+start();
+</script>
+</body>
+</html>
