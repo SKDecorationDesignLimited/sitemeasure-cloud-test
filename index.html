@@ -123,7 +123,7 @@ input[type=text],input[type=date],textarea{display:block;box-sizing:border-box;w
 .mgrow button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:700}
 .tkmain{flex:1;min-width:0;display:block;text-align:left;white-space:pre-line;border:0;background:none;padding:0;min-height:0;font-size:15px;line-height:1.4;color:var(--fg)}.tkmain.dn{text-decoration:line-through;opacity:.6}
 </style>
-<style>#taskbtn,#stepbtn{display:none!important}
+<style>#stepbtn{display:none!important}
 #syncbar{position:fixed;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:5;width:auto;min-height:0;font-size:12px;padding:4px 10px;border-radius:99px;opacity:.92}</style></head><body>
 <main id="app"><p class="sub">Opening your projects…</p></main>
 <div id="editor" hidden>
@@ -2084,7 +2084,7 @@ function showHome(){
   $('#app').replaceChildren((()=>{const g=el('button',{className:'iconbtn',ariaLabel:'Settings 設定',title:'Settings 設定',onclick:openSettings});g.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';return el('div',{className:'cardhead'},el('h1',{textContent:'Site Measure 度尺'}),g)})(),...(isMgr()?[el('button',{className:'pri',textContent:'+ New project',onclick:()=>editProject()})]:[]),q,list);
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(_){}
   
-  $('#app').append(el('p',{className:'sub',textContent:`${prof.name} · ${prof.role}`}),el('button',{type:'button',textContent:'登出',onclick:logout}));
+  $('#app').append(el('p',{className:'sub',textContent:`${prof.name} · ${prof.role} · v1.1`}),el('button',{type:'button',textContent:'登出',onclick:logout}));
   if(!store.cloud)$('#app').append(el('p',{className:'sub',textContent:store.persistent?'Saved on this device only. 資料只在這部手機；刪除 app 會連同全部資料一併刪除，請每日備份。':'This view cannot keep data. Projects are lost when you close it.'}));
   fill();
 }
@@ -2115,7 +2115,7 @@ function showProject(p,fresh){
   current=p;const keep=fresh?0:window.scrollY;
   const edit=el('button',{className:'iconbtn',ariaLabel:'Edit details 修改專案資料',title:'Edit details 修改專案資料',onclick:()=>editProject(p)});
   edit.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M18.5 2.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/></svg>';
-  const tabs=el('div',{className:'ptabs',role:'tablist'},...[['photo','工程管理\n相片 Photos']].map(([k,t])=>{
+  const tabs=el('div',{className:'ptabs',role:'tablist'},...[['photo','工程管理\n相片 Photos'],['task','任務總表\nTask List']].map(([k,t])=>{
     const b=el('button',{type:'button',textContent:t,role:'tab',onclick:()=>{if(projTab!==k){projTab=k;showProject(p,true)}}});b.setAttribute('aria-selected',k===projTab);return b}));
   let body;
   if(projTab==='quote')body=quoteNodes(p);
@@ -2504,6 +2504,11 @@ const delKey=()=>'smc_del_'+prof.user_id,delQ=()=>{try{return JSON.parse(LSG(del
 const path=ph=>`${prof.company_id}/${ph.pid}/${ph.id}.jpg`;
 const getRec=async(c,id)=>(c==='projects'?await local.projects():await local.allPhotos()).find(x=>x.id===id);
 
+const infoSig=p=>JSON.stringify([p.name,p.address||'',p.date||'',p.notes||'',p.tags||null,p.client||'',p.phone||'']);
+const taskSig=t=>JSON.stringify([t.photo||'',t.date,t.time,t.text,t.note||'',!!t.done]);
+const picSig=p=>JSON.stringify([p.marks||[],p.date||'']);
+const liveSet=(list,id,extra)=>list.forEach(o=>{if(o&&o.id===id)Object.assign(o,extra)});
+let stale=false;
 function cloudWrap(base){
   const fetchImg=async id=>{
     let b=await base.getImage(id);if(b)return b;
@@ -2515,6 +2520,8 @@ function cloudWrap(base){
     put:(c,o)=>lock(async()=>{
       if(!isUUID(o.id))return base.put(c,o);
       const old=await getRec(c,o.id);
+      // 相片沒有實際改動就不寫入，避免舊畫面蓋過其他人嘅新標記
+      if(c==='photos'&&old&&old._synced&&!old._dirty&&o._sig!==undefined&&picSig(o)===o._sig)return;
       for(const k of ['_synced','status','uploader'])if(old&&old[k]!==undefined)o[k]=old[k];
       o._dirty=true;o._rev=((old&&old._rev)||0)+1;
       await base.put(c,o);soon();
@@ -2530,13 +2537,34 @@ function cloudWrap(base){
 
 /* ---------- 上傳本機改動 ---------- */
 async function clean(c,id,rev,extra){await lock(async()=>{const r=await getRec(c,id);if(!r)return;Object.assign(r,extra||{});if(r._rev===rev)r._dirty=false;await local.put(c,r)})}
-async function pushProject(p){
+async function pushInfo(p){
+  if(!isMgr()){return}                       // 專案資料只有 Manager 可改；其他職級只同步任務
+  if(p._synced&&p._base===infoSig(p))return;
   const row={name:p.name,address:p.address||'',date:p.date||'',notes:p.notes||'',tags:p.tags||null};
   if(!p._synced){const r=await limit(sb.from('projects').insert({id:p.id,company_id:prof.company_id,...row}));if(r.error&&r.error.code!=='23505')throw r.error}
   const got=await q(sb.from('projects').update(row).eq('id',p.id).select('id'));
   if(!got.length)throw new Error('沒有修改專案的權限');
   await q(sb.from('project_private').upsert({project_id:p.id,company_id:prof.company_id,client_name:p.client||'',client_phone:p.phone||''}));
-  await clean('projects',p.id,p._rev,{_synced:true});
+  p._synced=true;p._base=infoSig(p);
+}
+async function pushTasks(p){
+  const base={...(p._taskBase||{})},cur=p.tasks||[];
+  const row=t=>({photo_id:t.photo||null,date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done});
+  const change=async(id,v)=>{const got=await q(sb.from('tasks').update(v).eq('id',id).select('id'));if(!got.length)throw new Error('沒有修改這個任務的權限')};
+  const tryIt=async fn=>{try{await fn()}catch(e){if(netErr(e))throw e;syncErr=String(e.message||e)}};
+  for(const t of cur){
+    if(base[t.id]===taskSig(t))continue;
+    await tryIt(async()=>{
+      if(base[t.id]===undefined){
+        const r=await limit(sb.from('tasks').insert({id:t.id,company_id:prof.company_id,project_id:p.id,created_by:prof.user_id,...row(t)}));
+        if(r.error){if(r.error.code!=='23505')throw r.error;await change(t.id,row(t))}
+      }else await change(t.id,row(t));
+      base[t.id]=taskSig(t);
+    });
+  }
+  const kept=new Set(cur.map(t=>t.id));
+  for(const id of Object.keys(base))if(!kept.has(id))await tryIt(async()=>{await change(id,{deleted_at:new Date().toISOString()});delete base[id]});
+  p._taskBase=base;
 }
 async function pushPhoto(ph){
   if(!ph._synced){
@@ -2545,21 +2573,24 @@ async function pushPhoto(ph){
     if(up.error&&!/exist|duplicate/i.test(up.error.message||''))throw up.error;
     const r=await limit(sb.from('photos').insert({id:ph.id,company_id:prof.company_id,project_id:ph.pid,uploader:prof.user_id,taken_at:new Date(ph.created||Date.now()).toISOString(),storage_path:path(ph),client_key:ph.id,marks:ph.marks||[],date:ph.date||null,device:navigator.userAgent.slice(0,60)}));
     if(r.error&&r.error.code!=='23505')throw r.error;
-    await clean('photos',ph.id,r.error?-1:ph._rev,{_synced:true,status:'draft',uploader:prof.user_id});   // 已存在：下一輪補送改動
+    const ex={_synced:true,status:'draft',uploader:prof.user_id,_sig:picSig(ph)};
+    await clean('photos',ph.id,r.error?-1:ph._rev,ex);liveSet(photos,ph.id,ex);   // 已存在：下一輪補送改動
     return;
   }
   const got=await q(sb.from('photos').update({marks:ph.marks||[],date:ph.date||null}).eq('id',ph.id).select('id'));
   if(!got.length)throw new Error('沒有修改這張相片的權限');
-  await clean('photos',ph.id,ph._rev);
+  await clean('photos',ph.id,ph._rev,{_sig:picSig(ph)});liveSet(photos,ph.id,{_sig:picSig(ph)});
 }
 async function push(){
   const projs=(await local.projects()).filter(x=>x._dirty),pics=(await local.allPhotos()).filter(x=>x._dirty);
-  for(const [c,list,fn] of [['projects',projs,pushProject],['photos',pics,pushPhoto]])for(const o of list){
-    try{await fn(o)}catch(e){
-      if(netErr(e))throw e;
-      syncErr=String(e.message||e);
-      if(o._synced)await clean(c,o.id,o._rev);      // 伺服器拒絕修改：放棄本機改動，之後取回伺服器版本
-    }
+  const fail=e=>{if(netErr(e))throw e;syncErr=String(e.message||e)};
+  for(const p of projs){try{await pushInfo(p)}catch(e){fail(e)}}
+  for(const o of pics){try{await pushPhoto(o)}catch(e){fail(e);if(o._synced)await clean('photos',o.id,o._rev)}}
+  for(const p of projs){
+    if(!p._synced)continue;                  // 專案未建立成功：保留，下次再試
+    await pushTasks(p);
+    const ex={_synced:true,_base:p._base,_taskBase:p._taskBase};
+    await clean('projects',p.id,p._rev,ex);liveSet([...projects,current],p.id,ex);
   }
   for(const id of delQ()){
     const r=await limit(sb.from('photos').update({deleted_at:new Date().toISOString()}).eq('id',id).select('id'));
@@ -2574,6 +2605,8 @@ async function pull(){
   const projs=await all(()=>sb.from('projects').select('id,name,address,date,notes,tags,created_at').order('id'));
   const priv=isMgr()?await all(()=>sb.from('project_private').select('project_id,client_name,client_phone').order('project_id')):[];
   const pics=await all(()=>sb.from('photos').select('id,project_id,uploader,taken_at,status,marks,date').is('deleted_at',null).order('id'));
+  const tks=await all(()=>sb.from('tasks').select('id,project_id,photo_id,date,time,text,note,done').is('deleted_at',null).order('id'));
+  const byP=new Map();for(const t of tks){if(!byP.has(t.project_id))byP.set(t.project_id,[]);byP.get(t.project_id).push({id:t.id,photo:t.photo_id||'',date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done})}
   const pm=new Map(priv.map(x=>[x.project_id,x]));
   let changed=false;
   const merge=(c,remote)=>lock(async()=>{
@@ -2586,9 +2619,10 @@ async function pull(){
     }
     for(const [id,old] of have)if(!remote.has(id)&&old._synced&&!old._dirty){await local.remove(c,id);if(old.img)await local.deleteImage(old.img);changed=true}
   });
-  await merge('projects',new Map(projs.map(p=>[p.id,{id:p.id,name:p.name,address:p.address||'',date:p.date||(p.created_at||'').slice(0,10),notes:p.notes||'',...(p.tags?{tags:p.tags}:{}),client:pm.get(p.id)?.client_name||'',phone:pm.get(p.id)?.client_phone||''}])));
+  await merge('projects',new Map(projs.map(p=>{const o={id:p.id,name:p.name,address:p.address||'',date:p.date||(p.created_at||'').slice(0,10),notes:p.notes||'',...(p.tags?{tags:p.tags}:{}),client:pm.get(p.id)?.client_name||'',phone:pm.get(p.id)?.client_phone||'',tasks:byP.get(p.id)||[]};
+    o._base=infoSig(o);o._taskBase=Object.fromEntries(o.tasks.map(t=>[t.id,taskSig(t)]));return [p.id,o]})));
   const oldImg=new Map((await local.allPhotos()).map(x=>[x.id,x.img]));
-  await merge('photos',new Map(pics.map(x=>[x.id,{id:x.id,pid:x.project_id,img:oldImg.get(x.id)||x.id,marks:x.marks||[],date:x.date||'',created:Date.parse(x.taken_at),status:x.status,uploader:x.uploader}])));
+  await merge('photos',new Map(pics.map(x=>[x.id,{id:x.id,pid:x.project_id,img:oldImg.get(x.id)||x.id,marks:x.marks||[],date:x.date||'',created:Date.parse(x.taken_at),status:x.status,uploader:x.uploader,_sig:picSig(x)}])));
   return changed;
 }
 
@@ -2614,12 +2648,14 @@ async function sync(){
     await push();changed=await pull();
   }catch(e){if(!netErr(e))syncErr=String(e.message||e)}
   finally{syncing=false}
-  if(changed)await refresh();
+  if(changed)stale=true;
+  if(stale)await refresh();
   badge();
   if(syncAgain){syncAgain=false;soon()}
 }
 async function refresh(){
   if(!$('#editor').hidden||!$('#sheet').hidden||/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName||''))return;
+  stale=false;
   projects=(await store.projects()).filter(x=>!SPECIAL.has(x.id));
   const p=current&&projects.find(x=>x.id===current.id);
   if(p){current=p;photos=(await store.photos(p.id)).sort((a,b)=>a.created-b.created);showProject(p,true)}else showHome();
@@ -2717,7 +2753,8 @@ async function released(list){
   if(!await confirmBox(`PDF 已發給客人？確認後 ${ids.length} 張相片會標記為「已發放」。`,'已發放','未發','pri'))return;
   try{await setStatus(ids,'released');await refresh()}catch(e){toast('未能更新狀態：'+e.message)}
 }
-const canEdit=ph=>isMgr()||(prof.role==='foreman'&&ph.status!=='released');
+const canEdit=ph=>isMgr()||(prof.role==='foreman'&&ph.status!=='released')||
+  (prof.role==='worker'&&(!ph.uploader||ph.uploader===prof.user_id)&&(!ph.status||ph.status==='draft'));   // 師傅：自己嘅草稿
 function viewPhoto(ph){
   flatten(ph).then(cv=>{const box=$('#preview');box.replaceChildren(el('div',{},el('img',{src:cv.toDataURL('image/jpeg',.85),alt:'photo'}),el('p',{textContent:STATUS[ph.status]||'未上傳',style:'color:#fff'}),el('button',{textContent:'Close',onclick:()=>box.hidden=true})));box.hidden=false}).catch(()=>toast('相片未能讀取（需要網絡）'));
 }
