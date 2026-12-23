@@ -123,7 +123,7 @@ input[type=text],input[type=date],textarea{display:block;box-sizing:border-box;w
 .mgrow button[aria-selected=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc);font-weight:700}
 .tkmain{flex:1;min-width:0;display:block;text-align:left;white-space:pre-line;border:0;background:none;padding:0;min-height:0;font-size:15px;line-height:1.4;color:var(--fg)}.tkmain.dn{text-decoration:line-through;opacity:.6}
 </style>
-<style>#stepbtn{display:none!important}
+<style>#stepbtn{display:none!important}input[type=search],input[type=time]{box-sizing:border-box;width:100%;font:inherit;font-size:16px;min-height:44px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:inherit}
 #syncbar{position:fixed;right:8px;bottom:calc(8px + env(safe-area-inset-bottom));z-index:5;width:auto;min-height:0;font-size:12px;padding:4px 10px;border-radius:99px;opacity:.92}</style></head><body>
 <main id="app"><p class="sub">Opening your projects…</p></main>
 <div id="editor" hidden>
@@ -1620,80 +1620,133 @@ let taskFilter='all';
 const tasksOf=p=>p.tasks||(p.tasks=[]);
 const stamp=ms=>{const z=new Date(ms-new Date(ms).getTimezoneOffset()*6e4).toISOString();return {date:z.slice(0,10),time:z.slice(11,16)}};
 const tsOf=ph=>ph&&ph.created?stamp(ph.created):{date:ph?pdate(ph):today(),time:'00:00'};
-const tkSort=p=>[...tasksOf(p)].sort((a,b)=>(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
+/* ----- 任務 v1.2：地點、前後相片、搜尋、星號、指派 ----- */
+const tkSort=p=>[...tasksOf(p)].sort((a,b)=>(!!b.starred-!!a.starred)||(a.date+' '+a.time).localeCompare(b.date+' '+b.time));
+const tkBefore=t=>t.before&&t.before.length?t.before:(t.photo?[t.photo]:[]),tkAfter=t=>t.after||[];
+const tkNames=(p,ids)=>(ids||[]).map(id=>(p.team||[]).find(m=>m.id===id)?.name||(prof&&id===prof.user_id?prof.name:'同事'));
+const tkFull=t=>!prof||prof.role!=='worker'||!t.by||t.by===prof.user_id;   // 可改全部內容
+const tkMeta=(p,t)=>[t.byName?'建立：'+t.byName:'',`${t.date} ${t.time}`].filter(Boolean).join(' · ');
+function tkThumb(id,label){
+  const ph=photos.find(x=>x.id===id),c=el('canvas',{width:90,height:120,style:'width:72px;height:96px;border-radius:6px;background:#8a9490;display:block'});
+  if(ph)photoImg(ph).then(img=>{c.width=img.naturalWidth/10;c.height=img.naturalHeight/10;const x=c.getContext('2d');x.scale(.1,.1);x.drawImage(img,0,0);drawMarks(x,ph.marks,unit(img));c.style.objectFit='cover'}).catch(()=>{});
+  return el('div',{style:'display:flex;flex-direction:column;align-items:center;font-size:11px;gap:2px;flex:none'},c,el('span',{textContent:label+(ph?' · P'+(photos.indexOf(ph)+1):' · 看不到')}));
+}
+function pickPhotos(title,current){
+  return new Promise(done=>{
+    const chosen=[...current],ov=el('div',{style:'position:fixed;inset:0;z-index:60;background:var(--bg,#f3f5f4);overflow:auto;padding:12px 12px calc(90px + env(safe-area-inset-bottom))'}),go=el('button',{type:'button',className:'pri'}),cells=[];
+    const paint=()=>{for(const {id,b,n} of cells){const i=chosen.indexOf(id);n.textContent=i<0?'':String(i+1);n.style.display=i<0?'none':'flex';b.style.outline=i<0?'none':'4px solid #0d6b5e'}go.textContent=`加入（共 ${chosen.length} 張）`};
+    const grid=el('div',{className:'grid'},...photos.map((ph,k)=>{
+      const cv=el('canvas',{width:300,height:400}),n=el('span',{style:'position:absolute;top:6px;right:6px;width:30px;height:30px;border-radius:50%;background:#0d6b5e;color:#fff;align-items:center;justify-content:center;font-weight:700;padding:0'});
+      photoImg(ph).then(img=>{cv.width=img.naturalWidth/4;cv.height=img.naturalHeight/4;const c=cv.getContext('2d');c.scale(.25,.25);c.drawImage(img,0,0);drawMarks(c,ph.marks,unit(img))}).catch(()=>{});
+      const b=el('button',{type:'button',style:'position:relative',onclick:()=>{const i=chosen.indexOf(ph.id);i<0?chosen.push(ph.id):chosen.splice(i,1);paint()}},cv,el('span',{textContent:`Photo ${k+1} · ${pdate(ph)}`}),n);
+      cells.push({id:ph.id,b,n});return b}));
+    const end=v=>{ov.remove();done(v)};go.onclick=()=>end(chosen);
+    ov.append(el('h3',{textContent:title}),el('p',{className:'sub',textContent:'按相片剔選，剔選次序就是任務內的相片次序。'}),photos.length?grid:el('p',{textContent:'這個項目還未有相片，請先在「工程管理相片」拍照。'}),
+      el('div',{className:'row',style:'position:fixed;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--card,#fff)'},el('button',{type:'button',textContent:'Cancel',onclick:()=>end(null)}),go));
+    document.body.append(ov);paint();
+  });
+}
 function taskForm(p,t,photoId,back){
-  const box=$('#sheet'),isNew=!t,ph0=photoId?photos.find(x=>x.id===photoId):null,def=ph0?tsOf(ph0):stamp(Date.now());
-  const tx=el('textarea',{id:'tk-text',rows:3,required:true,value:t?t.text:'',placeholder:'任務內容，例如：冷氣喉位置要改、牆身補灰'});
-  const dt=el('input',{type:'date',id:'tk-date',required:true,value:t?t.date:def.date}),tm=el('input',{type:'time',id:'tk-time',value:t?t.time:def.time});
-  const no=el('input',{type:'text',inputMode:'numeric',id:'tk-photo',value:ph0?photos.indexOf(ph0)+1:'',placeholder:'留空 = 不連結相片'});
-  const nt=el('input',{type:'text',id:'tk-note',value:t?t.note||'':''}),dn=el('input',{type:'checkbox',id:'tk-done',checked:!!(t&&t.done),style:'width:26px;height:26px;min-height:0'});
+  const box=$('#sheet'),isNew=!t,full=isNew||tkFull(t),ph0=photoId?photos.find(x=>x.id===photoId):null,def=ph0?tsOf(ph0):stamp(Date.now());
+  let before=t?[...tkBefore(t)]:(photoId?[photoId]:[]),after=t?[...tkAfter(t)]:[];
+  const inp=(id,v,ph)=>el('input',{type:'text',id,value:v||'',placeholder:ph||'',disabled:!full});
+  const tx=inp('tk-text',t?.text,'例如：油漆執漏');tx.required=true;
+  const pl=inp('tk-place',t?.place,'例如：廚房、大廳');
+  const places=el('datalist',{id:'tk-places'},...[...new Set(tasksOf(p).map(x=>x.place).filter(Boolean))].map(v=>el('option',{value:v})));pl.setAttribute('list','tk-places');
+  const dt=el('input',{type:'date',id:'tk-date',required:true,value:t?t.date:def.date,disabled:!full}),tm=el('input',{type:'time',id:'tk-time',value:t?t.time:def.time,disabled:!full});
+  const nt=el('textarea',{id:'tk-note',rows:3,value:t?.note||'',disabled:!full});
+  const dn=el('input',{type:'checkbox',id:'tk-done',checked:!!t?.done,style:'width:26px;height:26px;min-height:0'});
+  const section=(title,get,set,editable)=>{const strip=el('div',{style:'display:flex;gap:8px;overflow-x:auto;padding:4px 0'});
+    const draw=()=>strip.replaceChildren(...get().map((id,i)=>tkThumb(id,'#'+(i+1))),...(editable?[el('button',{type:'button',textContent:'＋',ariaLabel:'加入'+title,style:'width:72px;height:96px;font-size:30px;flex:none',onclick:async()=>{const v=await pickPhotos(title,get());if(v){set(v);draw()}}})]:[]));
+    draw();return el('div',{},el('b',{textContent:title}),strip)};
+  const team=[...(p.team||[])];if(prof&&!team.some(m=>m.id===prof.user_id))team.push({id:prof.user_id,name:prof.name,role:prof.role});
+  const ticks=team.map(m=>{const c=el('input',{type:'checkbox',checked:!!t?.who?.includes(m.id),disabled:!full,style:'width:24px;height:24px;min-height:0'});return {m,c,node:el('label',{style:'display:flex;gap:8px;align-items:center'},c,`${m.name}（${{owner:'Owner',manager:'Manager',foreman:'Foreman',worker:'師傅'}[m.role]||m.role}）`)}});
   const close=()=>{if(back)back();else{box.hidden=true;showProject(p)}};
-  const form=el('form',{className:'card'},el('h3',{textContent:isNew?'新增任務 Task':'修改任務 Task',style:'margin:0 0 10px'}),
-    el('label',{},'任務內容 Task',tx),el('div',{className:'row'},el('label',{},'日期 Date',dt),el('label',{},'時間 Time',tm)),
-    el('label',{},'相關相片編號 Photo no.',no),el('label',{},'備註 Note',nt),el('label',{style:'display:flex;gap:10px;align-items:center'},dn,'完成 Done'),
-    el('p',{className:'sub',style:'margin:4px 0',textContent:'日期及時間預設為相片的拍攝（或加入）時間，可自行修改。'}),
+  const form=el('form',{className:'card',style:'max-height:90vh;overflow:auto'},el('h3',{textContent:isNew?'新增任務 Task':'任務 Task',style:'margin:0 0 6px'}),
+    ...(t?[el('p',{className:'sub',style:'margin:0 0 6px',textContent:tkMeta(p,t)})]:[]),
+    el('label',{},'任務標題',tx),el('label',{},'任務地點',pl),places,
+    section('相關相片（工程前）',()=>before,v=>before=v,full),
+    section('完成後相片',()=>after,v=>after=v,true),
+    el('label',{},'任務說明／備註',nt),
+    el('div',{},el('b',{textContent:'指派同事（可不選）'}),...(ticks.length?ticks.map(x=>x.node):[el('p',{className:'sub',textContent:'未有同事名單（需要連網同步一次）'})])),
+    el('div',{className:'row'},el('label',{},'日期',dt),el('label',{},'時間',tm)),
+    el('label',{style:'display:flex;gap:10px;align-items:center'},dn,'完成 Done'),
     el('div',{className:'row'},el('button',{type:'button',textContent:'Cancel',onclick:close}),
-      ...(!isNew?[el('button',{type:'button',className:'bad',textContent:'Remove',onclick:async()=>{if(!await confirmBox('刪除這個任務？')){taskForm(p,t,photoId,back);return}p.tasks=p.tasks.filter(x=>x!==t);saveProject(p);close()}})]:[]),
+      ...(!isNew&&full?[el('button',{type:'button',className:'bad',textContent:'Remove',onclick:async()=>{if(!await confirmBox('刪除這個任務？')){taskForm(p,t,photoId,back);return}p.tasks=p.tasks.filter(x=>x.id!==t.id);saveProject(p);close()}})]:[]),
       el('button',{className:'pri',textContent:'Save'})));
-  form.onsubmit=e=>{e.preventDefault();const n=parseInt(no.value,10),ph=n>0?photos[n-1]:null;
-    const o={id:t?t.id:uid(),photo:ph?ph.id:'',date:dt.value,time:tm.value||'00:00',text:tx.value.trim(),note:nt.value.trim(),done:dn.checked};
-    if(!o.text)return toast('請輸入任務內容');
+  form.onsubmit=e=>{e.preventDefault();
+    const known=new Set(team.map(m=>m.id)),keep=(t?.who||[]).filter(id=>!known.has(id));
+    const o={id:t?t.id:uid(),date:dt.value,time:tm.value||'00:00',text:tx.value.trim(),note:nt.value.trim(),done:dn.checked,place:pl.value.trim(),
+      before,after,photo:before[0]||'',starred:!!t?.starred,who:[...keep,...ticks.filter(x=>x.c.checked).map(x=>x.m.id)],by:t?t.by:prof?.user_id,byName:t?t.byName:prof?.name};
+    if(!o.text)return toast('請輸入任務標題');
     if(t)Object.assign(t,o);else tasksOf(p).push(o);saveProject(p);close()};
   box.replaceChildren(form);box.hidden=false;
 }
+function tkStar(p,t,after){return el('button',{type:'button',textContent:t.starred?'★':'☆',ariaLabel:'重要 Priority',style:`flex:none;width:44px;min-height:44px;padding:0;font-size:24px;border:0;background:none;color:${t.starred?'#E0A100':'#8a9490'}`,onclick:()=>{t.starred=!t.starred;saveProject(p);after()}})}
+function tkCard(p,t,redraw,open){
+  const cb=el('input',{type:'checkbox',checked:!!t.done,ariaLabel:'完成 Done',style:'width:28px;height:28px;min-height:0;flex:none;margin-top:6px',onchange:()=>{t.done=cb.checked;saveProject(p);redraw()}});
+  const who=tkNames(p,t.who);
+  const main=el('button',{type:'button',className:'tkmain'+(t.done?' dn':''),style:'white-space:pre-line;text-align:left;flex:1',textContent:[t.text,t.place?'📍 '+t.place:'',tkMeta(p,t),who.length?'👤 '+who.join('、'):'',t.note||''].filter(Boolean).join('\n'),onclick:open});
+  const strip=(label,ids)=>ids.length?[el('div',{style:'display:flex;gap:8px;overflow-x:auto'},...ids.map((id,i)=>{const n=tkThumb(id,label+(i+1)),ph=photos.find(x=>x.id===id);n.onclick=()=>ph&&openEditor(ph);return n}))]:[];
+  return el('div',{className:'card',style:'display:flex;flex-direction:column;gap:8px;padding:10px'},el('div',{style:'display:flex;gap:8px;align-items:flex-start'},cb,main,tkStar(p,t,redraw)),...strip('前',tkBefore(t)),...strip('後',tkAfter(t)));
+}
 function photoTasks(ph,direct=true){
   const box=$('#sheet'),p=projects.find(x=>x.id===ph.pid)||current,n=photos.indexOf(ph)+1;
-  const list=tkSort(p).filter(t=>t.photo===ph.id);
-  if(!list.length&&direct){taskForm(p,null,ph.id,()=>{if(tkSort(p).some(t=>t.photo===ph.id))photoTasks(ph,false);else{box.hidden=true;updTaskBtn()}});return}
+  const list=tkSort(p).filter(t=>tkBefore(t).includes(ph.id)||tkAfter(t).includes(ph.id));
+  if(!list.length&&direct){taskForm(p,null,ph.id,()=>{if(tasksOf(p).some(t=>tkBefore(t).includes(ph.id)))photoTasks(ph,false);else{box.hidden=true;updTaskBtn()}});return}
   box.replaceChildren(el('div',{className:'card',style:'display:flex;flex-direction:column;gap:6px;max-height:85vh;overflow:auto'},
     el('h3',{textContent:`相片 ${n} 的任務 Tasks`,style:'margin:0'}),
-    ...(list.length?list.map(t=>{const cb=el('input',{type:'checkbox',checked:!!t.done,style:'width:26px;height:26px;min-height:0;flex:none',onchange:()=>{t.done=cb.checked;saveProject(p);photoTasks(ph)}});
-      return el('div',{style:'display:flex;gap:10px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line)'},cb,el('button',{type:'button',className:'tkmain'+(t.done?' dn':''),textContent:`${t.date} ${t.time}\n${t.text}${t.note?'\n備註：'+t.note:''}`,onclick:()=>taskForm(p,t,ph.id,()=>photoTasks(ph))}))}):[el('p',{className:'sub',textContent:'這張相片還未有任務。'})]),
-    el('div',{className:'row'},el('button',{type:'button',className:'pri',textContent:'＋ 新增任務',onclick:()=>taskForm(p,null,ph.id,()=>photoTasks(ph))}),el('button',{type:'button',textContent:'Close',onclick:()=>{box.hidden=true;updTaskBtn()}}))));
+    ...list.map(t=>el('div',{style:'display:flex;gap:8px;align-items:flex-start;border-top:1px solid var(--line);padding:6px 0'},tkStar(p,t,()=>photoTasks(ph,false)),
+      el('button',{type:'button',className:'tkmain'+(t.done?' dn':''),style:'white-space:pre-line;text-align:left;flex:1',textContent:[t.text,t.place?'📍 '+t.place:'',tkMeta(p,t)].filter(Boolean).join('\n'),onclick:()=>taskForm(p,t,ph.id,()=>photoTasks(ph,false))}))),
+    el('div',{className:'row'},el('button',{type:'button',className:'pri',textContent:'＋ 新增任務',onclick:()=>taskForm(p,null,ph.id,()=>photoTasks(ph,false))}),el('button',{type:'button',textContent:'Close',onclick:()=>{box.hidden=true;updTaskBtn()}}))));
   box.hidden=false;
 }
-function updTaskBtn(){const b=$('#taskbtn');if(!b||!ph)return;const p=projects.find(x=>x.id===ph.pid)||current,n=p?tasksOf(p).filter(t=>t.photo===ph.id).length:0;b.textContent='☑ Task 任務'+(n?` (${n})`:'')}
+function updTaskBtn(){const b=$('#taskbtn');if(!b||!ph)return;const p=projects.find(x=>x.id===ph.pid)||current,n=p?tasksOf(p).filter(t=>tkBefore(t).includes(ph.id)||tkAfter(t).includes(ph.id)).length:0;b.textContent='☑ Task 任務'+(n?` (${n})`:'')}
+let taskQuery='',taskMine=false;
 function taskNodes(p){
-  const all=tkSort(p).map((t,i)=>({t,n:i+1})),done=all.filter(x=>x.t.done).length;
-  const shown=all.filter(x=>taskFilter==='all'||(taskFilter==='done')===!!x.t.done),out=[];
-  out.push(el('div',{className:'card',style:'display:flex;flex-direction:column;gap:8px'},
-    el('b',{textContent:`任務總表　共 ${all.length} 項 · 完成 ${done} · 待辦 ${all.length-done}`}),
-    el('div',{className:'chips'},...[['all','全部'],['todo','待辦'],['done','已完成']].map(([k,t])=>{const b=el('button',{type:'button',textContent:t,onclick:()=>{taskFilter=k;showProject(p)}});b.setAttribute('aria-pressed',taskFilter===k);return b})),
-    el('p',{className:'sub',style:'margin:0',textContent:'以時間排序。在相片編輯畫面按「Task 任務」加入任務，會自動出現在這裡。'})));
-  out.push(el('div',{className:'row'},el('button',{type:'button',className:'pri',textContent:'＋ 新增任務',onclick:()=>taskForm(p,null,'',null)}),el('button',{type:'button',textContent:'PDF 任務總表',disabled:!shown.length,onclick:()=>tasksPdf(p,shown)})));
-  if(!shown.length)out.push(el('p',{className:'sub',textContent:all.length?'沒有符合的任務。':'還未有任務。'}));
-  for(const {t,n} of shown){
-    const ph=photos.find(x=>x.id===t.photo),idx=ph?photos.indexOf(ph)+1:0;
-    const cb=el('input',{type:'checkbox',checked:!!t.done,'aria-label':'完成 Done',style:'width:28px;height:28px;min-height:0;flex:none;margin-top:2px',onchange:()=>{t.done=cb.checked;saveProject(p);showProject(p)}});
-    const main=el('button',{type:'button',className:'tkmain'+(t.done?' dn':''),textContent:`#${n}　${t.date} ${t.time}\n${t.text}${t.note?'\n備註：'+t.note:''}`,onclick:()=>taskForm(p,t,t.photo,null)});
-    const kids=[cb,main];
-    if(t.photo){const c=el('canvas',{width:56,height:72,style:'width:56px;border-radius:6px;background:#8a9490'});
-      if(ph)photoImg(ph).then(img=>{const k=.1;c.width=Math.max(1,img.naturalWidth*k);c.height=Math.max(1,img.naturalHeight*k);const x=c.getContext('2d');x.scale(k,k);x.drawImage(img,0,0);drawMarks(x,ph.marks,unit(img))}).catch(()=>{});
-      kids.push(el('button',{type:'button',style:'flex:none;padding:0;border:0;background:none;min-height:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:11px',onclick:()=>ph&&openEditor(ph)},c,el('span',{textContent:ph?'Photo '+idx:'相片已刪除'})))}
-    out.push(el('div',{className:'card',style:'display:flex;gap:10px;align-items:flex-start;padding:10px'},...kids));
-  }
-  return out;
+  const list=el('div',{style:'display:flex;flex-direction:column;gap:10px'}),info=el('b'),pdfBtn=el('button',{type:'button',textContent:'PDF 任務總表'});
+  let shown=[];
+  const draw=()=>{
+    const all=tkSort(p),done=all.filter(t=>t.done).length,words=taskQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    shown=all.filter(t=>taskFilter==='all'||(taskFilter==='done')===!!t.done)
+      .filter(t=>!taskMine||t.who?.includes(prof?.user_id))
+      .filter(t=>{const s=[t.text,t.place,t.note,t.byName,...tkNames(p,t.who)].join(' ').toLowerCase();return words.every(w=>s.includes(w))});
+    info.textContent=`共 ${all.length} 項 · 完成 ${done} · 待辦 ${all.length-done}`+(shown.length!==all.length?` · 顯示 ${shown.length}`:'');
+    pdfBtn.disabled=!shown.length;
+    list.replaceChildren(...(shown.length?shown.map(t=>tkCard(p,t,draw,()=>taskForm(p,t,'',null))):[el('p',{className:'sub',textContent:all.length?'沒有符合的任務。':'還未有任務。'})]));
+  };
+  const search=el('input',{type:'search',id:'tk-search',placeholder:'🔍 搜尋：地點、標題、同事…',value:taskQuery,oninput:e=>{taskQuery=e.target.value;draw()}});
+  const chips=el('div',{className:'chips'});
+  const drawChips=()=>chips.replaceChildren(...[['all','全部'],['todo','待辦'],['done','已完成']].map(([k,t])=>{const b=el('button',{type:'button',textContent:t,onclick:()=>{taskFilter=k;drawChips();draw()}});b.setAttribute('aria-pressed',taskFilter===k);return b}),
+    (()=>{const b=el('button',{type:'button',textContent:'指派給我',onclick:()=>{taskMine=!taskMine;drawChips();draw()}});b.setAttribute('aria-pressed',taskMine);return b})());
+  pdfBtn.onclick=()=>tasksPdf(p,shown);
+  drawChips();draw();
+  return [el('div',{className:'card',style:'display:flex;flex-direction:column;gap:8px'},info,search,chips),
+    el('div',{className:'row'},el('button',{type:'button',className:'pri',textContent:'＋ 新增任務',onclick:()=>taskForm(p,null,'',null)}),pdfBtn),list];
 }
 async function tasksPdf(p,list){
   if(!window.jspdf)return toast('The PDF tool did not load. Reopen the app and try again.');
   toast('Making PDF… 製作 PDF 中');
   try{
-    const D=canvasDoc(),{M,W,F}=D;
+    const D=canvasDoc(),{M,W,F}=D,tw=W-2*M;
     D.t(p.name||'Project',M,D.y+56,56,700);D.y+=78;
-    const sub=[p.address,p.client].filter(Boolean).join('　');if(sub){D.t(sub,M,D.y+30,28,400,'#444');D.y+=44}
-    D.t('任務總表 TASK LIST',M,D.y+46,42,700,'#1F5C63');D.t(`共 ${list.length} 項 · 完成 ${list.filter(x=>x.t.done).length} · 輸出日期 ${today()}`,W-M,D.y+44,28,400,'#444','right');D.y+=78;
-    const cN=M+10,cD=M+90,cT=M+330,tW=1090-cT-20,cP=1100,cC=W-M-62;
-    const head=()=>{D.x.fillStyle='#e9eceb';D.x.fillRect(M,D.y,W-2*M,56);D.t('#',cN,D.y+38,28,700);D.t('日期／時間',cD,D.y+38,28,700);D.t('任務內容／備註',cT,D.y+38,28,700);D.t('相片',cP,D.y+38,28,700);D.t('完成',cC,D.y+38,28,700);D.y+=56};
-    head();
-    for(const {t,n} of list){
-      const ph=photos.find(x=>x.id===t.photo),tl=D.wrap(t.text,tW,`600 28px ${F}`),nl=t.note?D.wrap('備註：'+t.note,tW,`25px ${F}`):[];
-      const h=Math.max(20+tl.length*38+nl.length*33+20,ph?230:80);D.room(h,head);
-      const y0=D.y;D.t(n,cN,y0+46,28,600);D.t(t.date,cD,y0+46,26);D.t(t.time,cD,y0+82,26,400,'#555');
-      tl.forEach((s,k)=>D.t(s,cT,y0+46+k*38,28,600,t.done?'#777':'#111'));nl.forEach((s,k)=>D.t(s,cT,y0+46+tl.length*38+10+k*33,25,400,'#555'));
-      if(ph){try{const im=await photoImg(ph),bw=210,bh=190,k=Math.min(bw/im.naturalWidth,bh/im.naturalHeight),x=D.x;x.fillStyle='#eee';x.fillRect(cP,y0+14,bw,bh);x.save();x.translate(cP+(bw-im.naturalWidth*k)/2,y0+14+(bh-im.naturalHeight*k)/2);x.scale(k,k);x.drawImage(im,0,0);drawMarks(x,ph.marks,unit(im));x.restore();D.t('Photo '+(photos.indexOf(ph)+1),cP,y0+bh+38,22,400,'#555')}catch(e){}}
-      else if(t.photo)D.t('相片已刪除',cP,y0+46,24,400,'#999');
-      D.x.strokeStyle='#111';D.x.lineWidth=3;D.x.strokeRect(cC,y0+20,46,46);if(t.done)D.t('✓',cC+23,y0+58,40,700,'#1F7A3E','center');
-      D.y+=h;D.x.fillStyle='#d5d9d8';D.x.fillRect(M,D.y-2,W-2*M,2);
+    if(p.address){D.t(p.address,M,D.y+30,28,400,'#444');D.y+=44}
+    D.t('任務總表 TASK LIST',M,D.y+46,42,700,'#1F5C63');D.t(`共 ${list.length} 項 · 輸出日期 ${today()}`,W-M,D.y+44,28,400,'#444','right');D.y+=80;
+    const text=(s,size,weight,color)=>{for(const line of D.wrap(s,tw,`${weight} ${size}px ${F}`)){D.room(size+14);D.t(line,M,D.y+size,size,weight,color);D.y+=size+12}};
+    for(const [i,t] of list.entries()){
+      D.room(260);D.x.fillStyle='#111';D.x.fillRect(M,D.y,tw,3);D.y+=16;
+      text(`${i+1}. ${t.starred?'★ ':''}${t.done?'［完成］':'［待辦］'}${t.text}`,32,700,'#111');
+      if(t.place)text('地點：'+t.place,27,600,'#1F5C63');
+      text(tkMeta(p,t)+(t.who?.length?'　指派：'+tkNames(p,t.who).join('、'):''),24,400,'#555');
+      if(t.note)text(t.note,26,400,'#222');
+      for(const [label,ids] of [['工程前',tkBefore(t)],['完成後',tkAfter(t)]]){
+        const items=ids.map(id=>photos.find(x=>x.id===id)).filter(Boolean);if(!items.length)continue;
+        const bw=(tw-36)/4,bh=bw*1.2;
+        for(let a=0;a<items.length;a+=4){D.room(bh+70);if(a===0){D.t(label,M,D.y+28,26,700);D.y+=40}
+          for(const [k,ph] of items.slice(a,a+4).entries()){try{const im=await photoImg(ph),r=Math.min(bw/im.naturalWidth,bh/im.naturalHeight),x=D.x;x.save();x.translate(M+k*(bw+12)+(bw-im.naturalWidth*r)/2,D.y+(bh-im.naturalHeight*r)/2);x.scale(r,r);x.drawImage(im,0,0);drawMarks(x,ph.marks,unit(im));x.restore();D.t(`${a+k+1} · Photo ${photos.indexOf(ph)+1}`,M+k*(bw+12),D.y+bh+26,22,400,'#555')}catch(e){}}
+          D.y+=bh+38}
+      }
+      D.y+=14;
     }
     await D.finish(p.name||'',`${safeName(p.name||'project')} task list ${today()}.pdf`);
   }catch(e){toast('Could not make the PDF: '+(e.message||e))}
@@ -2084,7 +2137,7 @@ function showHome(){
   $('#app').replaceChildren((()=>{const g=el('button',{className:'iconbtn',ariaLabel:'Settings 設定',title:'Settings 設定',onclick:openSettings});g.innerHTML='<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';return el('div',{className:'cardhead'},el('h1',{textContent:'Site Measure 度尺'}),g)})(),...(isMgr()?[el('button',{className:'pri',textContent:'+ New project',onclick:()=>editProject()})]:[]),q,list);
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(_){}
   
-  $('#app').append(el('p',{className:'sub',textContent:`${prof.name} · ${prof.role} · v1.1`}),el('button',{type:'button',textContent:'登出',onclick:logout}));
+  $('#app').append(el('p',{className:'sub',textContent:`${prof.name} · ${prof.role} · v1.2`}),el('button',{type:'button',textContent:'登出',onclick:logout}));
   if(!store.cloud)$('#app').append(el('p',{className:'sub',textContent:store.persistent?'Saved on this device only. 資料只在這部手機；刪除 app 會連同全部資料一併刪除，請每日備份。':'This view cannot keep data. Projects are lost when you close it.'}));
   fill();
 }
@@ -2505,7 +2558,7 @@ const path=ph=>`${prof.company_id}/${ph.pid}/${ph.id}.jpg`;
 const getRec=async(c,id)=>(c==='projects'?await local.projects():await local.allPhotos()).find(x=>x.id===id);
 
 const infoSig=p=>JSON.stringify([p.name,p.address||'',p.date||'',p.notes||'',p.tags||null,p.client||'',p.phone||'']);
-const taskSig=t=>JSON.stringify([t.photo||'',t.date,t.time,t.text,t.note||'',!!t.done]);
+const taskSig=t=>JSON.stringify([t.photo||'',t.date,t.time,t.text,t.note||'',!!t.done,t.place||'',tkBefore(t),tkAfter(t),!!t.starred,t.who||[]]);
 const picSig=p=>JSON.stringify([p.marks||[],p.date||'']);
 const liveSet=(list,id,extra)=>list.forEach(o=>{if(o&&o.id===id)Object.assign(o,extra)});
 let stale=false;
@@ -2549,14 +2602,16 @@ async function pushInfo(p){
 }
 async function pushTasks(p){
   const base={...(p._taskBase||{})},cur=p.tasks||[];
-  const row=t=>({photo_id:t.photo||null,date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done});
+  const row=t=>({photo_id:tkBefore(t)[0]||null,date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done,place:t.place||'',before_ids:tkBefore(t),after_ids:tkAfter(t),starred:!!t.starred,assignees:t.who||[]});
   const change=async(id,v)=>{const got=await q(sb.from('tasks').update(v).eq('id',id).select('id'));if(!got.length)throw new Error('沒有修改這個任務的權限')};
   const tryIt=async fn=>{try{await fn()}catch(e){if(netErr(e))throw e;syncErr=String(e.message||e)}};
+  const waiting=new Set((await local.allPhotos()).filter(x=>!x._synced).map(x=>x.id));let held=false;
   for(const t of cur){
     if(base[t.id]===taskSig(t))continue;
+    if([...tkBefore(t),...tkAfter(t)].some(id=>waiting.has(id))){held=true;continue}   // 相片未上傳，任務稍後再送
     await tryIt(async()=>{
       if(base[t.id]===undefined){
-        const r=await limit(sb.from('tasks').insert({id:t.id,company_id:prof.company_id,project_id:p.id,created_by:prof.user_id,...row(t)}));
+        const r=await limit(sb.from('tasks').insert({id:t.id,company_id:prof.company_id,project_id:p.id,created_by:prof.user_id,created_by_name:prof.name,...row(t)}));
         if(r.error){if(r.error.code!=='23505')throw r.error;await change(t.id,row(t))}
       }else await change(t.id,row(t));
       base[t.id]=taskSig(t);
@@ -2565,6 +2620,7 @@ async function pushTasks(p){
   const kept=new Set(cur.map(t=>t.id));
   for(const id of Object.keys(base))if(!kept.has(id))await tryIt(async()=>{await change(id,{deleted_at:new Date().toISOString()});delete base[id]});
   p._taskBase=base;
+  return held;
 }
 async function pushPhoto(ph){
   if(!ph._synced){
@@ -2588,9 +2644,9 @@ async function push(){
   for(const o of pics){try{await pushPhoto(o)}catch(e){fail(e);if(o._synced)await clean('photos',o.id,o._rev)}}
   for(const p of projs){
     if(!p._synced)continue;                  // 專案未建立成功：保留，下次再試
-    await pushTasks(p);
+    const held=await pushTasks(p);
     const ex={_synced:true,_base:p._base,_taskBase:p._taskBase};
-    await clean('projects',p.id,p._rev,ex);liveSet([...projects,current],p.id,ex);
+    await clean('projects',p.id,held?-1:p._rev,ex);liveSet([...projects,current],p.id,ex);
   }
   for(const id of delQ()){
     const r=await limit(sb.from('photos').update({deleted_at:new Date().toISOString()}).eq('id',id).select('id'));
@@ -2605,8 +2661,9 @@ async function pull(){
   const projs=await all(()=>sb.from('projects').select('id,name,address,date,notes,tags,created_at').order('id'));
   const priv=isMgr()?await all(()=>sb.from('project_private').select('project_id,client_name,client_phone').order('project_id')):[];
   const pics=await all(()=>sb.from('photos').select('id,project_id,uploader,taken_at,status,marks,date').is('deleted_at',null).order('id'));
-  const tks=await all(()=>sb.from('tasks').select('id,project_id,photo_id,date,time,text,note,done').is('deleted_at',null).order('id'));
-  const byP=new Map();for(const t of tks){if(!byP.has(t.project_id))byP.set(t.project_id,[]);byP.get(t.project_id).push({id:t.id,photo:t.photo_id||'',date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done})}
+  const tks=await all(()=>sb.from('tasks').select('id,project_id,photo_id,date,time,text,note,done,place,before_ids,after_ids,starred,assignees,created_by,created_by_name').is('deleted_at',null).order('id'));
+  const byP=new Map();for(const t of tks){if(!byP.has(t.project_id))byP.set(t.project_id,[]);byP.get(t.project_id).push({id:t.id,photo:t.photo_id||'',date:t.date,time:t.time,text:t.text,note:t.note||'',done:!!t.done,place:t.place||'',before:t.before_ids||[],after:t.after_ids||[],starred:!!t.starred,who:t.assignees||[],by:t.created_by,byName:t.created_by_name||''})}
+  const team=new Map();for(const m of (await q(sb.rpc('my_team')))||[]){if(!team.has(m.project_id))team.set(m.project_id,[]);team.get(m.project_id).push({id:m.user_id,name:m.name,role:m.role})}
   const pm=new Map(priv.map(x=>[x.project_id,x]));
   let changed=false;
   const merge=(c,remote)=>lock(async()=>{
@@ -2619,7 +2676,7 @@ async function pull(){
     }
     for(const [id,old] of have)if(!remote.has(id)&&old._synced&&!old._dirty){await local.remove(c,id);if(old.img)await local.deleteImage(old.img);changed=true}
   });
-  await merge('projects',new Map(projs.map(p=>{const o={id:p.id,name:p.name,address:p.address||'',date:p.date||(p.created_at||'').slice(0,10),notes:p.notes||'',...(p.tags?{tags:p.tags}:{}),client:pm.get(p.id)?.client_name||'',phone:pm.get(p.id)?.client_phone||'',tasks:byP.get(p.id)||[]};
+  await merge('projects',new Map(projs.map(p=>{const o={id:p.id,name:p.name,address:p.address||'',date:p.date||(p.created_at||'').slice(0,10),notes:p.notes||'',...(p.tags?{tags:p.tags}:{}),client:pm.get(p.id)?.client_name||'',phone:pm.get(p.id)?.client_phone||'',tasks:byP.get(p.id)||[],team:team.get(p.id)||[]};
     o._base=infoSig(o);o._taskBase=Object.fromEntries(o.tasks.map(t=>[t.id,taskSig(t)]));return [p.id,o]})));
   const oldImg=new Map((await local.allPhotos()).map(x=>[x.id,x.img]));
   await merge('photos',new Map(pics.map(x=>[x.id,{id:x.id,pid:x.project_id,img:oldImg.get(x.id)||x.id,marks:x.marks||[],date:x.date||'',created:Date.parse(x.taken_at),status:x.status,uploader:x.uploader,_sig:picSig(x)}])));
